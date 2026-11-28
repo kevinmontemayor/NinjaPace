@@ -4,18 +4,22 @@ Not submitted. Verify name availability and final features against the release c
 
 ## iPhone + Apple Watch
 
+App Store metadata updated November 28, 2026 for manual entry in App Store Connect. The on-device iPhone name remains **NinjaPace**; this marketing title does not rename the app, its targets, or its Watch and Mac companions.
+
 | Field | Draft |
 |---|---|
-| Name | NinjaPace |
-| Subtitle | Run. Train. Become a legend. |
+| Name | NinjaPace: Running Tracker |
+| Subtitle | Watch Workouts, Goals & Trends |
 | SKU | NINJAPACE-IOS-001 |
 | Primary category | Health & Fitness |
-| Keywords | running,workout,mileage,goals,training,pace,fitness,watch,badges,history,trends |
+| Keywords | jogging,marathon,10k,5k,half marathon,distance,heart rate,steps,calories,treadmill,training,cadence |
 | Promotional text | Choose your warrior, build your running routine, and follow your progress with Apple Watch workouts, training goals, trends, and achievements. |
+
+Validated lengths: name **26/30**, subtitle **30/30**, keywords **99/100** characters (also UTF-8 bytes; all three values are ASCII). Copy the keyword field as one line with no spaces after commas. Outdoor, route, GPS, trail, and elevation terms are reserved for a later metadata revision once included in the submitted build. Keep version-specific What's New text separate from this metadata update.
 
 ### Description
 
-Turn your running routine into a warrior's journey with NinjaPace.
+Track your runs from Apple Watch, build mileage goals, follow your trends, and turn every workout into a warrior's journey.
 
 TRACK FROM YOUR WRIST
 Use the companion Apple Watch app to record workouts and follow distance, elapsed time, pace, heart rate, calories, steps, and your mileage goal. Your Watch owns the workout while your iPhone helps you plan and review.
