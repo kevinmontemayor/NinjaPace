@@ -71,6 +71,16 @@ final class WorkoutHistoryStore {
         return newlyUnlocked
     }
 
+    func hasCompletedGoal(on date: Date, calendar: Calendar = .autoupdatingCurrent) throws -> Bool {
+        let start = calendar.startOfDay(for: date)
+        guard let end = calendar.date(byAdding: .day, value: 1, to: start) else { return false }
+        var descriptor = FetchDescriptor<WorkoutRecord>(predicate: #Predicate {
+            $0.startedAt >= start && $0.startedAt < end && $0.wasGoalCompleted
+        })
+        descriptor.fetchLimit = 1
+        return try !modelContext.fetch(descriptor).isEmpty
+    }
+
     func currentWarriorLevel() throws -> WarriorProgressionLevel {
         let completedGoals = try modelContext.fetchCount(
             FetchDescriptor<WorkoutRecord>(predicate: #Predicate { $0.wasGoalCompleted })

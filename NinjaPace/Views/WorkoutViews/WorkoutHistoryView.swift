@@ -369,6 +369,14 @@ private struct WorkoutHistoryRow: View {
             goalIndicator
 
             VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(workout.workoutLocationTitle.uppercased())
+                        .accessibilityIdentifier("historyWorkoutLocation")
+                    if workout.workoutLocation == .outdoor, let gain = workout.resolvedElevationGainMeters {
+                        Text("+" + ElevationFormatting.display(gain)).accessibilityIdentifier("historyElevationGain")
+                    }
+                }.font(.caption2.bold()).foregroundStyle(themeStore.theme.tint)
+
                 Text(workout.startedAt.formatted(date: .abbreviated, time: .shortened))
                     .fontWeight(.semibold)
                     .foregroundStyle(themeStore.theme.appPrimaryTextColor)

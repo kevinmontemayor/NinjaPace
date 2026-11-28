@@ -14,6 +14,8 @@ struct WatchWarriorHomeView: View {
     let isVisible: Bool
     let primaryAction: () -> Void
     let showSettings: () -> Void
+    var showWorkoutLocation: () -> Void = {}
+    var stopAction: () -> Void = {}
 
     var body: some View {
         GeometryReader { geometry in
@@ -38,6 +40,18 @@ struct WatchWarriorHomeView: View {
                 WatchWarriorArtworkView(theme: theme, warriorLevel: manager.warriorLevel, running: manager.running, paused: manager.paused)
                 .frame(maxWidth: .infinity)
                 .frame(height: max(42, geometry.size.height * 0.32 - (manager.running && manager.goalMiles > 0.001 && manager.progress >= 1 ? 12 : 0)))
+                .overlay(alignment: .bottomTrailing) {
+                    Button(action: showWorkoutLocation) {
+                        Text((manager.running ? manager.activeWorkoutLocation?.title ?? "Unknown" : manager.selectedWorkoutLocation.title).uppercased())
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 5).padding(.vertical, 3)
+                            .background(theme.surfaceColor, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(theme.primaryTextColor)
+                    .disabled(!manager.canChangeWorkoutLocation)
+                    .accessibilityIdentifier("workoutLocationBadge")
+                }
                 HStack {
                     Text(warriorRankTitle)
                         .font(.system(size: 10, weight: .bold, design: .rounded))
@@ -79,14 +93,13 @@ struct WatchWarriorHomeView: View {
                 }
                 Spacer(minLength: 0)
                 WatchPrimaryWorkoutButton(manager: manager, theme: theme, isVisible: isVisible,
-                    compact: true, action: primaryAction)
+                    compact: true, action: primaryAction, stopAction: stopAction)
             }
             .padding(.horizontal, 12)
             .padding(.top, 2)
             .padding(.bottom, 12)
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
-        .ignoresSafeArea(.container, edges: .bottom)
     }
     
     private var warriorRankTitle: String {

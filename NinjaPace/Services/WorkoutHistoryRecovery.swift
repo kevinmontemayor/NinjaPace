@@ -14,6 +14,8 @@ struct RecoveryWorkout {
     var peakHeartRate: Double?
     var activeCalories: Double?
     var isIndoor: Bool?
+    var elevationGainMeters: Double?
+    var elevationLossMeters: Double?
 }
 
 extension RecoveryWorkout {
@@ -32,7 +34,9 @@ extension RecoveryWorkout {
             peakHeartRate: heartRate?.maximumQuantity()?.doubleValue(for: bpm),
             activeCalories: workout.statistics(for: HKQuantityType(.activeEnergyBurned))?
                 .sumQuantity()?.doubleValue(for: .kilocalorie()),
-            isIndoor: workout.metadata?[HKMetadataKeyIndoorWorkout] as? Bool
+            isIndoor: workout.metadata?[HKMetadataKeyIndoorWorkout] as? Bool,
+            elevationGainMeters: (workout.metadata?[HKMetadataKeyElevationAscended] as? HKQuantity)?.doubleValue(for: .meter()),
+            elevationLossMeters: (workout.metadata?[HKMetadataKeyElevationDescended] as? HKQuantity)?.doubleValue(for: .meter())
         )
     }
 }
@@ -91,6 +95,10 @@ final class WorkoutHistoryRecovery {
             workoutLocationRawValue: workout.isIndoor.map { $0 ? "indoor" : "outdoor" },
             source: "NinjaPace · Recovered from Apple Health"
         )
+        if workout.isIndoor == false {
+            record.elevationGainMeters = workout.elevationGainMeters.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+            record.elevationLossMeters = workout.elevationLossMeters.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        }
         record.milesOverGoal = 0
         return record
     }

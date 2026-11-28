@@ -26,8 +26,10 @@ workaround. Wait for Cancel to disappear before returning to the dashboard.
 
 Query metric leaf identifiers directly. A parent accessibility identifier can
 hide child metric identifiers on watchOS. Page helpers swipe vertically until the target page title is visible; settings
-helpers use small Digital Crown steps to bring the entire control below the
-navigation bar. Toggle helpers tap the nested switch and wait for its value to
+helpers use bounded touch drags inside the visible list to bring the entire control
+below the navigation bar. This also works after returning from a picker without
+depending on Digital Crown focus. Short corrections exceed the scroll gesture
+threshold, and longer searches account for the additional workout and elevation rows. Toggle helpers tap the nested switch and wait for its value to
 change; an existing or partly visible row is not sufficient. Home and Controls share action identifiers,
 so queries select the first current match.
 

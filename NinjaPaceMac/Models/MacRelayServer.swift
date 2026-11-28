@@ -88,6 +88,10 @@ final class MacRelayServer: ObservableObject {
         var running: Bool
         var paused: Bool
         var hudConfiguration: HUDConfiguration?
+        var workoutLocation: String? = nil
+        var currentElevationMeters: Double? = nil
+        var elevationGainMeters: Double? = nil
+        var elevationLossMeters: Double? = nil
         var sentAt: TimeInterval? = nil
         
         static let zero = Stats(

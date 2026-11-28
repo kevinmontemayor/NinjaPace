@@ -14,12 +14,36 @@ import WatchConnectivity
 @MainActor
 final class HealthStreamManager: NSObject, ObservableObject {
 
+    @Published private(set) var selectedWorkoutLocation: WorkoutLocationMode = .indoor
+    @Published private(set) var activeWorkoutLocation: WorkoutLocationMode?
+    @Published private(set) var elevation = ElevationSummary()
+    private var lastWatchWorkoutLocation: WorkoutLocationMode?
+    private var locationUpdatedAt = 0.0
+    var currentElevationMeters: Double? { elevation.currentMeters }
+    var elevationGainMeters: Double? { elevation.gainMeters }
+    var elevationLossMeters: Double? { elevation.lossMeters }
+
+    func selectWorkoutLocation(_ mode: WorkoutLocationMode) {
+        guard !isWorkoutRunning, !isWorkoutStarting, !isWorkoutPaused else { return }
+        applyLocationPreference(mode, timestamp: Date().timeIntervalSince1970)
+        syncCurrentSettingsToWatch()
+    }
+
+    private func applyLocationPreference(_ mode: WorkoutLocationMode, timestamp: Double) {
+        guard timestamp.isFinite, timestamp >= locationUpdatedAt else { return }
+        selectedWorkoutLocation = mode
+        locationUpdatedAt = timestamp
+        defaults.set(mode.rawValue, forKey: "workoutLocation")
+        defaults.set(timestamp, forKey: "workoutLocationUpdatedAt")
+    }
+
     // MARK: - Published State
     @Published var miles: Double = 0
     @Published var steps: Int = 0
     @Published var heartRateBpm: Int = 0
     @Published var elapsedString: String = "00:00:00"
     @Published var isWorkoutRunning: Bool = false
+    @Published private(set) var isWorkoutStarting = false
     @Published var isWorkoutPaused: Bool = false
     @Published var paceString: String = "—"
     @Published var elapsedSecondsFromWatch: Int = 0
@@ -62,6 +86,8 @@ final class HealthStreamManager: NSObject, ObservableObject {
 
     // MARK: - Workout History
     var workoutHistoryStore: WorkoutHistoryStore?
+    let goalReminderManager: GoalReminderManager
+    private var lastLiveGoalCompletionDay: Date?
     private var hasPersistedCurrentWorkout = false
     private var lastPersistedWatchID: UUID?
     private var observedLegacyWatchWorkout = false
@@ -102,11 +128,14 @@ final class HealthStreamManager: NSObject, ObservableObject {
         self.init(startWatchServices: true)
     }
 
-    init(startWatchServices: Bool) {
+    init(startWatchServices: Bool, goalReminderManager: GoalReminderManager = .shared) {
+        self.goalReminderManager = goalReminderManager
         super.init()
         if UserDefaults.standard.object(forKey: Self.goalMilesKey) != nil {
             goalMiles = UserDefaults.standard.double(forKey: Self.goalMilesKey)
         }
+        selectedWorkoutLocation = WorkoutLocationMode(rawValue: defaults.string(forKey: "workoutLocation") ?? "") ?? .indoor
+        locationUpdatedAt = defaults.double(forKey: "workoutLocationUpdatedAt")
         loadHUDConfiguration()
         guard startWatchServices else { return }
         store.workoutSessionMirroringStartHandler = { [weak self] mirroredSession in
@@ -162,6 +191,10 @@ final class HealthStreamManager: NSObject, ObservableObject {
     // MARK: - Workout lifecycle (button actions)
 
     func startWorkout() async {
+        guard !isWorkoutRunning, !isWorkoutStarting else { return }
+        elevation = ElevationSummary()
+        activeWorkoutLocation = selectedWorkoutLocation
+        lastWatchWorkoutLocation = nil
         hasPersistedCurrentWorkout = false
         observedLegacyWatchWorkout = false
         peakHeartRateBpm = 0
@@ -184,7 +217,10 @@ final class HealthStreamManager: NSObject, ObservableObject {
         smoothReferenceElapsedAtLastTick = 0
         smoothReferenceWallClockAtLastTick = Date()
         workoutStartDate = Date()
-        isWorkoutRunning = true
+        isWorkoutStarting = useWatchAsSourceOfTruth
+        isWorkoutRunning = !useWatchAsSourceOfTruth
+        elapsedAnchorMilliseconds = 0
+        elapsedAnchorDate = .distantPast
         lastWatchElapsedSeconds = 0
         startSmoothElapsedTaskIfNeeded()
         if !useWatchAsSourceOfTruth {
@@ -196,7 +232,8 @@ final class HealthStreamManager: NSObject, ObservableObject {
             smoothReferenceElapsedAtLastTick = 0
             smoothReferenceWallClockAtLastTick = .distantPast
             sendCommandToWatch([
-                "cmd": "start"
+                "cmd": "start",
+                "workoutLocation": selectedWorkoutLocation.rawValue
             ])
             return
         }
@@ -233,7 +270,7 @@ final class HealthStreamManager: NSObject, ObservableObject {
     }
 
     private func currentMacPayload() -> StatsPushClient.Payload {
-        StatsPushClient.Payload(
+        var payload = StatsPushClient.Payload(
             theme: themeKey,
             miles: miles,
             steps: steps,
@@ -250,6 +287,11 @@ final class HealthStreamManager: NSObject, ObservableObject {
             paused: isWorkoutPaused,
             hudConfiguration: hudConfiguration
         )
+        payload.workoutLocation = (activeWorkoutLocation ?? lastWatchWorkoutLocation)?.rawValue
+        payload.currentElevationMeters = elevation.currentMeters
+        payload.elevationGainMeters = elevation.gainMeters
+        payload.elevationLossMeters = elevation.lossMeters
+        return payload
     }
 
     // MARK: - Elapsed timer
@@ -352,6 +394,8 @@ final class HealthStreamManager: NSObject, ObservableObject {
             "theme": themeKey.lowercased(),
             "goalMiles": goalMiles,
             "settingsUpdatedAt": Date().timeIntervalSince1970,
+            "selectedWorkoutLocation": selectedWorkoutLocation.rawValue,
+            "workoutLocationUpdatedAt": locationUpdatedAt,
         ]
         // Read the same saved goal history that drives the iPhone warrior.
         // On a fetch failure, omit the level so Watch retains its last confirmed rank.
@@ -419,10 +463,13 @@ final class HealthStreamManager: NSObject, ObservableObject {
                 averageSpeedMPH: averageSpeed,
                 peakSpeedMPH: peakSpeedMPH > 0 ? peakSpeedMPH : nil,
                 workoutTypeRawValue: "running",
+                workoutLocationRawValue: (lastWatchWorkoutLocation ?? activeWorkoutLocation)?.rawValue,
                 source: source
             )
+        record.applyElevation(elevation)
         do {
             _ = try workoutHistoryStore.saveWorkout(record)
+            handleGoalNudgeAfterSaving(record)
             hasPersistedCurrentWorkout = true
             lastPersistedWatchID = id
             syncCurrentSettingsToWatch()
@@ -439,6 +486,8 @@ final class HealthStreamManager: NSObject, ObservableObject {
         guard watchTelemetryOrder.accept(sentAt: Self.doubleValue(from: payload["sentAt"])) else { return }
         let wasRunning = isWorkoutRunning
         let incomingRunning = payload["running"] as? Bool
+        let incomingStarting = payload["starting"] as? Bool ?? false
+        isWorkoutStarting = incomingStarting
         let incomingPaused = payload["paused"] as? Bool
         let incomingFinalized = payload["finalized"] as? Bool ?? false
         let incomingElapsedSeconds = Self.intValue(from: payload["elapsedSeconds"])
@@ -453,6 +502,16 @@ final class HealthStreamManager: NSObject, ObservableObject {
         }
         if let watchStart { workoutStartDate = watchStart }
         if incomingRunning == true { observedLegacyWatchWorkout = watchStart == nil }
+        if let raw = payload["selectedWorkoutLocation"] as? String,
+           let mode = WorkoutLocationMode(rawValue: raw),
+           let timestamp = Self.doubleValue(from: payload["workoutLocationUpdatedAt"]) {
+            applyLocationPreference(mode, timestamp: timestamp)
+        }
+        if payload["elevationVersion"] != nil {
+            lastWatchWorkoutLocation = (payload["workoutLocation"] as? String).flatMap(WorkoutLocationMode.init(rawValue:))
+            activeWorkoutLocation = (incomingRunning == true || incomingStarting) ? lastWatchWorkoutLocation : nil
+            elevation = ElevationSummary(telemetry: payload, mode: lastWatchWorkoutLocation)
+        }
         // Stats
         if let miles = payload["miles"] as? Double {
             self.miles = miles
@@ -506,13 +565,18 @@ final class HealthStreamManager: NSObject, ObservableObject {
                 startSmoothElapsedTaskIfNeeded()
             }
         }
+        cancelGoalNudgeForLiveWorkout(goal: Self.doubleValue(from: payload["goalMiles"]) ?? goalMiles,
+                                      running: incomingRunning ?? isWorkoutRunning)
         // Apply paused state
         if let incomingPaused { isWorkoutPaused = incomingPaused }
         pausedDuration = max(pausedDuration, incomingPausedDuration)
         // Apply running state
         if let incomingRunning { isWorkoutRunning = incomingRunning }
         // Stopping the live presentation must not wait for final calorie/history queries.
-        if incomingRunning == false || incomingFinalized {
+        if incomingStarting {
+            stopSmoothElapsedTask()
+        }
+        if (incomingRunning == false && !incomingStarting) || incomingFinalized {
             freezeWatchWorkout()
         }
         // Authoritative completion
@@ -531,10 +595,13 @@ final class HealthStreamManager: NSObject, ObservableObject {
     }
 
     private func beginObservedWatchWorkoutIfNeeded(initialElapsedSeconds: Int, initialPausedDuration: TimeInterval) {
-        // Phone-started workouts are already initialized by startWorkout().
-        // Reaching this method means the Watch independently started a new workout.
+        // Reset when the Watch confirms a new recording, including a phone-requested
+        // workout whose countdown has just finished.
         let now = Date()
         hasPersistedCurrentWorkout = false
+        activeWorkoutLocation = nil
+        lastWatchWorkoutLocation = nil
+        elevation = ElevationSummary()
         miles = 0
         steps = 0
         heartRateBpm = 0
@@ -560,6 +627,7 @@ final class HealthStreamManager: NSObject, ObservableObject {
     }
 
     private func freezeWatchWorkout() {
+        isWorkoutStarting = false
         stopSmoothElapsedTask()
         stopElapsedTimer()
         isWorkoutRunning = false
@@ -781,7 +849,7 @@ extension HealthStreamManager {
         // Phone pedometer only works when the iPhone itself moves.
         let config = HKWorkoutConfiguration()
         config.activityType = .running
-        config.locationType = .indoor
+        config.locationType = selectedWorkoutLocation.hkLocationType
         do {
             let session = try HKWorkoutSession(healthStore: store, configuration: config)
             let builder = session.associatedWorkoutBuilder()
@@ -841,6 +909,7 @@ extension HealthStreamManager {
                 self.steps = data.numberOfSteps.intValue
                 if let meters = data.distance?.doubleValue {
                     self.miles = meters / 1609.344
+                    self.cancelGoalNudgeForLiveWorkout(goal: self.goalMiles, running: self.isWorkoutRunning)
                 }
             }
         }
@@ -1025,12 +1094,25 @@ extension HealthStreamManager {
     /// Refreshes pending reminders without ever prompting for authorization.
     /// Permission is requested only from GoalNudgesSettingsView when the user
     /// explicitly turns Goal Nudges on.
-    func refreshGoalNudges() {
-        let plans = goalReminderPlans()
-
-        Task {
-            await GoalReminderManager.shared.refreshSchedule(plans: plans)
+    @discardableResult
+    func refreshGoalNudges(now: Date = .now) -> Task<Void, Never> {
+        let plans = goalReminderPlans(from: now)
+        let completedToday = (try? workoutHistoryStore?.hasCompletedGoal(on: now)) == true
+        return Task {
+            if completedToday {
+                await goalReminderManager.markGoalCompletedAndCancelReminder(for: now)
+            }
+            await goalReminderManager.refreshSchedule(plans: plans, now: now)
         }
+    }
+
+    private func cancelGoalNudgeForLiveWorkout(goal: Double, running: Bool) {
+        guard running, let start = workoutStartDate,
+              WorkoutRecord.goalWasCompleted(completedMiles: miles, goalMiles: goal) else { return }
+        let day = Calendar.autoupdatingCurrent.startOfDay(for: start)
+        guard lastLiveGoalCompletionDay != day else { return }
+        lastLiveGoalCompletionDay = day
+        Task { await goalReminderManager.markGoalCompletedAndCancelReminder(for: start) }
     }
 
     /// Call only after a WorkoutRecord has been successfully persisted.
@@ -1038,7 +1120,7 @@ extension HealthStreamManager {
         guard record.wasGoalCompleted else { return }
 
         Task {
-            await GoalReminderManager.shared.markGoalCompletedAndCancelReminder(
+            await goalReminderManager.markGoalCompletedAndCancelReminder(
                 for: record.startedAt
             )
         }
@@ -1063,6 +1145,20 @@ extension HealthStreamManager {
         pausedDuration = 0
         peakSpeedMPH = 0
 
+        defer {
+            let environment = ProcessInfo.processInfo.environment
+            let mode = WorkoutLocationMode(rawValue: environment["NINJAPACE_UI_TEST_WORKOUT_LOCATION"] ?? "indoor") ?? .indoor
+            selectedWorkoutLocation = mode
+            activeWorkoutLocation = isWorkoutRunning ? mode : nil
+            lastWatchWorkoutLocation = activeWorkoutLocation
+            var payload: [String: Any] = [:]
+            if environment["NINJAPACE_UI_TEST_ELEVATION"] == "1" {
+                payload = ["currentElevationMeters": 1457.4, "elevationGainMeters": 196.0,
+                           "elevationLossMeters": 151.2, "minimumElevationMeters": 1324.5,
+                           "maximumElevationMeters": 1494.0, "elevationSource": "barometer"]
+            }
+            elevation = ElevationSummary(telemetry: payload, mode: mode)
+        }
         switch state {
         case "live":
             miles = 3.14

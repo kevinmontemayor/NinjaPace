@@ -64,6 +64,16 @@ enum WorkoutTrendMetric: String, CaseIterable, Identifiable {
     case calories = "Calories"
     case cadence = "Cadence"
     case goalRate = "Goal Rate"
+    case elevationGain = "Elevation Gain"
+    case averageElevationGain = "Avg Climb / Run"
+    case highestElevation = "Highest Elevation"
+    case maximumElevationGain = "Biggest Climb"
+    case elevationGainPerMile = "Climb / Mile"
+    case outdoorDistance = "Outdoor Distance"
+    case indoorDistance = "Indoor Distance"
+    case outdoorRuns = "Outdoor Runs"
+    case indoorRuns = "Indoor Runs"
+
 
     var id: String { rawValue }
 
@@ -79,6 +89,7 @@ enum WorkoutTrendMetric: String, CaseIterable, Identifiable {
         case .calories: return "flame.fill"
         case .cadence: return "metronome"
         case .goalRate: return "target"
+        case .elevationGain, .averageElevationGain, .highestElevation, .maximumElevationGain, .elevationGainPerMile, .outdoorDistance, .indoorDistance, .outdoorRuns, .indoorRuns: return "mountain.2.fill"
         }
     }
 
@@ -94,6 +105,15 @@ enum WorkoutTrendMetric: String, CaseIterable, Identifiable {
         case .calories: return "Recorded active calories"
         case .cadence: return "Time-weighted average cadence"
         case .goalRate: return "Known goals completed"
+        case .elevationGain: return "Recorded outdoor climbing (ft)"
+        case .averageElevationGain: return "Average recorded gain per outdoor run (ft)"
+        case .highestElevation: return "Highest recorded outdoor elevation (ft)"
+        case .maximumElevationGain: return "Most climbing in one outdoor run (ft)"
+        case .elevationGainPerMile: return "Climbing per known-gain outdoor mile (ft/mi)"
+        case .outdoorDistance: return "Outdoor running distance (mi)"
+        case .indoorDistance: return "Indoor running distance (mi)"
+        case .outdoorRuns: return "Outdoor run count"
+        case .indoorRuns: return "Indoor run count"
         }
     }
 
@@ -109,6 +129,7 @@ enum WorkoutTrendMetric: String, CaseIterable, Identifiable {
         case .calories: return "Most Active Calories"
         case .cadence: return "Highest Cadence"
         case .goalRate: return "Best Goal Rate"
+        case .elevationGain, .averageElevationGain, .highestElevation, .maximumElevationGain, .elevationGainPerMile, .outdoorDistance, .indoorDistance, .outdoorRuns, .indoorRuns: return "Highest " + rawValue
         }
     }
 
@@ -116,7 +137,7 @@ enum WorkoutTrendMetric: String, CaseIterable, Identifiable {
         switch self {
         case .averageDistance, .pace, .averageHeartRate, .cadence:
             return true
-        case .miles, .workouts, .duration, .steps, .calories, .goalRate:
+        case .miles, .workouts, .duration, .steps, .calories, .goalRate, .elevationGain, .averageElevationGain, .highestElevation, .maximumElevationGain, .elevationGainPerMile, .outdoorDistance, .indoorDistance, .outdoorRuns, .indoorRuns:
             return false
         }
     }
@@ -154,6 +175,15 @@ enum WorkoutTrendMetric: String, CaseIterable, Identifiable {
             return period.averageCadenceSPM
         case .goalRate:
             return period.goalCompletionRatePercent
+        case .elevationGain: return ElevationFormatting.feet(period.outdoor.totalGainMeters)
+        case .averageElevationGain: return ElevationFormatting.feet(period.outdoor.averageGainMeters)
+        case .highestElevation: return ElevationFormatting.feet(period.outdoor.highestElevationMeters)
+        case .maximumElevationGain: return ElevationFormatting.feet(period.outdoor.maximumGainMeters)
+        case .elevationGainPerMile: return ElevationFormatting.feet(period.outdoor.gainMetersPerMile)
+        case .outdoorDistance: return period.outdoor.outdoorMiles
+        case .indoorDistance: return period.outdoor.indoorMiles
+        case .outdoorRuns: return Double(period.outdoor.outdoorCount)
+        case .indoorRuns: return Double(period.outdoor.indoorCount)
         }
     }
 
@@ -185,6 +215,18 @@ enum WorkoutTrendMetric: String, CaseIterable, Identifiable {
         case .goalRate:
             guard let rate = period.goalCompletionRatePercent else { return "—" }
             return "\(Int(rate.rounded()))%"
+        case .elevationGain, .averageElevationGain, .highestElevation, .maximumElevationGain, .elevationGainPerMile, .outdoorDistance, .indoorDistance, .outdoorRuns, .indoorRuns:
+            guard let value = value(for: period) else { return "—" }
+            return value.formatted(.number.precision(.fractionLength(outdoorUnit == "mi" ? 2 : 0))) + (outdoorUnit.isEmpty ? "" : " " + outdoorUnit)
+        }
+    }
+
+    private var outdoorUnit: String {
+        switch self {
+        case .outdoorDistance, .indoorDistance: return "mi"
+        case .outdoorRuns, .indoorRuns: return ""
+        case .elevationGainPerMile: return "ft/mi"
+        default: return "ft"
         }
     }
 
@@ -210,6 +252,7 @@ enum WorkoutTrendMetric: String, CaseIterable, Identifiable {
             return "\(Int(value.rounded()))"
         case .goalRate:
             return "\(Int(value.rounded()))%"
+        case .elevationGain, .averageElevationGain, .highestElevation, .maximumElevationGain, .elevationGainPerMile, .outdoorDistance, .indoorDistance, .outdoorRuns, .indoorRuns: return value.formatted(.number.precision(.fractionLength(0...1)))
         }
     }
 
@@ -230,7 +273,7 @@ enum WorkoutTrendMetric: String, CaseIterable, Identifiable {
             threshold = 0.5
         case .duration:
             threshold = 30
-        case .pace, .averageHeartRate, .calories, .cadence, .goalRate:
+        case .pace, .averageHeartRate, .calories, .cadence, .goalRate, .elevationGain, .averageElevationGain, .highestElevation, .maximumElevationGain, .elevationGainPerMile, .outdoorDistance, .indoorDistance, .outdoorRuns, .indoorRuns:
             threshold = 0.5
         }
 
@@ -331,6 +374,9 @@ enum WorkoutTrendMetric: String, CaseIterable, Identifiable {
             if abs(delta) < 0.5 { return "Same goal rate as \(scope.comparisonLabel)" }
             let arrow = delta > 0 ? "↑" : "↓"
             return "\(arrow) \(Int(abs(delta).rounded())) pts vs \(scope.comparisonLabel)"
+        case .elevationGain, .averageElevationGain, .highestElevation, .maximumElevationGain, .elevationGainPerMile, .outdoorDistance, .indoorDistance, .outdoorRuns, .indoorRuns:
+            guard let currentValue = value(for: current), let previousValue = value(for: previous) else { return "Not enough recorded data to compare" }
+            return Self.deltaText(currentValue - previousValue, unit: outdoorUnit, comparisonLabel: scope.comparisonLabel, fractionDigits: 1)
         }
     }
 
@@ -343,7 +389,7 @@ enum WorkoutTrendMetric: String, CaseIterable, Identifiable {
         switch metric {
         case .pace:
             return comparable.filter { $0.1 > 0 }.min(by: { $0.1 < $1.1 })?.0
-        case .miles, .workouts, .duration, .steps, .averageDistance, .averageHeartRate, .calories, .cadence, .goalRate:
+        case .miles, .workouts, .duration, .steps, .averageDistance, .averageHeartRate, .calories, .cadence, .goalRate, .elevationGain, .averageElevationGain, .highestElevation, .maximumElevationGain, .elevationGainPerMile, .outdoorDistance, .indoorDistance, .outdoorRuns, .indoorRuns:
             return comparable.max(by: { $0.1 < $1.1 })?.0
         }
     }
@@ -415,6 +461,7 @@ struct WorkoutTrendPeriod: Identifiable, Equatable {
     let cadenceWeight: TimeInterval
     let knownGoalCount: Int
     let completedGoalCount: Int
+    var outdoor = OutdoorWorkoutTrends()
 
     var id: Date { startDate }
 

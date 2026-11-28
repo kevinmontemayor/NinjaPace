@@ -38,7 +38,16 @@ final class WorkoutRecord {
 
     // MARK: - Elevation
 
-    /// Positive elevation gain in feet.
+    // Optional additions support SwiftData's lightweight migration of existing stores.
+    var elevationGainMeters: Double?
+    var elevationLossMeters: Double?
+    var startElevationMeters: Double?
+    var endElevationMeters: Double?
+    var minimumElevationMeters: Double?
+    var maximumElevationMeters: Double?
+    var elevationProfileData: Data?
+
+    /// Legacy field retained for migration/read compatibility. New recordings use meters.
     var elevationGainFeet: Double?
 
     // MARK: - Speed / Pace
@@ -155,6 +164,30 @@ final class WorkoutRecord {
 }
 
 extension WorkoutRecord {
+    var workoutLocation: WorkoutLocationMode? {
+        workoutLocationRawValue.flatMap(WorkoutLocationMode.init(rawValue:))
+    }
+    var workoutLocationTitle: String { workoutLocation?.title ?? "Unknown" }
+    var resolvedElevationGainMeters: Double? {
+        guard workoutLocation != .indoor else { return nil }
+        if let value = elevationGainMeters, value.isFinite, value >= 0 { return value }
+        guard let feet = elevationGainFeet, feet.isFinite, feet >= 0 else { return nil }
+        return Measurement(value: feet, unit: UnitLength.feet).converted(to: .meters).value
+    }
+    var elevationProfile: [ElevationProfilePoint] {
+        get { Self.decode([ElevationProfilePoint].self, from: elevationProfileData) ?? [] }
+        set { elevationProfileData = newValue.isEmpty ? nil : Self.encode(newValue) }
+    }
+    func applyElevation(_ summary: ElevationSummary) {
+        elevationGainMeters = workoutLocation == .outdoor ? summary.gainMeters : nil
+        elevationLossMeters = workoutLocation == .outdoor ? summary.lossMeters : nil
+        startElevationMeters = summary.startMeters
+        endElevationMeters = summary.currentMeters
+        minimumElevationMeters = summary.minimumMeters
+        maximumElevationMeters = summary.maximumMeters
+        elevationProfile = workoutLocation == .outdoor ? summary.profile : []
+    }
+
 
     /// Recalculate every goal-derived value together after a historical correction.
     @discardableResult

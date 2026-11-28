@@ -38,20 +38,54 @@ enum GoalReminderPreferences {
     }
 }
 
+// Keeps scheduling testable without delivering real notifications.
+nonisolated protocol GoalReminderNotificationCenter: Sendable {
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool
+    func authorizationStatus() async -> UNAuthorizationStatus
+    func pendingRequests() async -> [UNNotificationRequest]
+    func add(_ request: UNNotificationRequest) async throws
+    func removePending(_ identifiers: [String]) async
+    func removeDelivered(_ identifiers: [String]) async
+}
+
+nonisolated struct SystemGoalReminderNotificationCenter: GoalReminderNotificationCenter {
+    private let center = UNUserNotificationCenter.current()
+
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
+        try await center.requestAuthorization(options: options)
+    }
+    func authorizationStatus() async -> UNAuthorizationStatus {
+        await center.notificationSettings().authorizationStatus
+    }
+    func pendingRequests() async -> [UNNotificationRequest] {
+        await center.pendingNotificationRequests()
+    }
+    func add(_ request: UNNotificationRequest) async throws { try await center.add(request) }
+    func removePending(_ identifiers: [String]) async {
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+    }
+    func removeDelivered(_ identifiers: [String]) async {
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+    }
+}
+
 actor GoalReminderManager {
     static let shared = GoalReminderManager()
 
     private static let identifierPrefix = "com.ninjapace.goal-nudge."
 
-    private let center: UNUserNotificationCenter
+    private let center: any GoalReminderNotificationCenter
     private let calendar: Calendar
+    private let defaults: UserDefaults
 
     init(
-        center: UNUserNotificationCenter = .current(),
-        calendar: Calendar = .autoupdatingCurrent
+        center: any GoalReminderNotificationCenter = SystemGoalReminderNotificationCenter(),
+        calendar: Calendar = .autoupdatingCurrent,
+        defaultsSuiteName: String? = nil
     ) {
         self.center = center
         self.calendar = calendar
+        self.defaults = defaultsSuiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
     }
 
     func requestAuthorization() async -> Bool {
@@ -63,18 +97,14 @@ actor GoalReminderManager {
     }
 
     func authorizationStatus() async -> UNAuthorizationStatus {
-        await withCheckedContinuation { continuation in
-            center.getNotificationSettings { settings in
-                continuation.resume(returning: settings.authorizationStatus)
-            }
-        }
+        await center.authorizationStatus()
     }
 
     func refreshSchedule(
         plans: [GoalReminderDayPlan],
         now: Date = .now
     ) async {
-        guard GoalReminderPreferences.isEnabled else {
+        guard defaults.bool(forKey: GoalReminderPreferences.enabledKey) else {
             await removeAllGoalNudges()
             return
         }
@@ -87,17 +117,18 @@ actor GoalReminderManager {
 
         await removeAllGoalNudges()
 
-        let reminderMinutes = GoalReminderPreferences.reminderMinutes
+        let reminderMinutes = defaults.object(forKey: GoalReminderPreferences.reminderMinutesKey) == nil
+            ? GoalReminderPreferences.defaultReminderMinutes
+            : min(max(defaults.integer(forKey: GoalReminderPreferences.reminderMinutesKey), 0), 1439)
         let hour = reminderMinutes / 60
         let minute = reminderMinutes % 60
-        let completedDay = GoalReminderPreferences.lastCompletedDay
 
         for plan in plans where plan.goalMiles > 0.001 {
             let dayKey = dayKey(for: plan.date)
 
             // A completed goal stays quiet for the rest of that calendar day,
             // even if the app is reopened and the schedule is refreshed.
-            if dayKey == completedDay {
+            if isGoalCompleted(on: plan.date) {
                 continue
             }
 
@@ -121,7 +152,7 @@ actor GoalReminderManager {
 
             let trigger = UNCalendarNotificationTrigger(
                 dateMatching: dateComponents,
-                repeats: true
+                repeats: false
             )
 
             let request = UNNotificationRequest(
@@ -132,6 +163,10 @@ actor GoalReminderManager {
 
             do {
                 try await center.add(request)
+                // Completion can arrive while the notification center is adding this request.
+                if isGoalCompleted(on: plan.date) {
+                    await cancelReminder(forDayKey: dayKey)
+                }
             } catch {
                 // One failed day should not prevent the remaining reminder
                 // window from being scheduled.
@@ -140,28 +175,38 @@ actor GoalReminderManager {
         }
     }
 
-    func markGoalCompletedAndCancelReminder(for date: Date) {
-        let key = dayKey(for: date)
-        UserDefaults.standard.set(key, forKey: GoalReminderPreferences.lastCompletedDayKey)
+    func isGoalCompleted(on date: Date) -> Bool {
+        defaults.string(forKey: GoalReminderPreferences.lastCompletedDayKey) == dayKey(for: date)
+    }
 
-        center.removePendingNotificationRequests(
-            withIdentifiers: [Self.identifier(forDayKey: key)]
-        )
+    func shouldSuppressReminder(identifier: String) -> Bool {
+        guard let completedDay = defaults.string(forKey: GoalReminderPreferences.lastCompletedDayKey) else {
+            return false
+        }
+        return identifier == Self.identifier(forDayKey: completedDay)
+    }
+
+    func markGoalCompletedAndCancelReminder(for date: Date) async {
+        let key = dayKey(for: date)
+        // A delayed Watch workout must not replace today's completion with an older day.
+        let previous = defaults.string(forKey: GoalReminderPreferences.lastCompletedDayKey) ?? ""
+        if key > previous {
+            defaults.set(key, forKey: GoalReminderPreferences.lastCompletedDayKey)
+        }
+        await cancelReminder(forDayKey: key)
+    }
+
+    private func cancelReminder(forDayKey key: String) async {
+        let identifiers = [Self.identifier(forDayKey: key)]
+        await center.removePending(identifiers)
+        await center.removeDelivered(identifiers)
     }
 
     func removeAllGoalNudges() async {
-        let pending = await withCheckedContinuation { continuation in
-            center.getPendingNotificationRequests { requests in
-                continuation.resume(returning: requests)
-            }
-        }
-
-        let identifiers = pending
-            .map(\.identifier)
-            .filter { $0.hasPrefix(Self.identifierPrefix) }
-
+        let pending = await center.pendingRequests()
+        let identifiers = pending.map(\.identifier).filter { $0.hasPrefix(Self.identifierPrefix) }
         guard !identifiers.isEmpty else { return }
-        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        await center.removePending(identifiers)
     }
 
 #if DEBUG

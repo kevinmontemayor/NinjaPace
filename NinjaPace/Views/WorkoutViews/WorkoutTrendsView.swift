@@ -688,6 +688,7 @@ struct WorkoutTrendsView: View {
                 case .calories: return "ENERGY HIGH"
                 case .cadence: return "CADENCE HIGH"
                 case .goalRate: return "TARGET LOCK"
+                case .elevationGain, .averageElevationGain, .highestElevation, .maximumElevationGain, .elevationGainPerMile, .outdoorDistance, .indoorDistance, .outdoorRuns, .indoorRuns: return "RECORDED HIGH"
                 }
             }
 
@@ -707,6 +708,7 @@ struct WorkoutTrendsView: View {
             case .calories: return "ENERGY OUTPUT UP"
             case .cadence: return "CADENCE UP"
             case .goalRate: return "TARGET UP"
+            case .elevationGain, .averageElevationGain, .highestElevation, .maximumElevationGain, .elevationGainPerMile, .outdoorDistance, .indoorDistance, .outdoorRuns, .indoorRuns: return "INCREASED"
             }
         case .even:
             return "STEADY"
@@ -722,6 +724,7 @@ struct WorkoutTrendsView: View {
             case .calories: return "ENERGY OUTPUT DOWN"
             case .cadence: return "CADENCE DOWN"
             case .goalRate: return "TARGET RATE DOWN"
+            case .elevationGain, .averageElevationGain, .highestElevation, .maximumElevationGain, .elevationGainPerMile, .outdoorDistance, .indoorDistance, .outdoorRuns, .indoorRuns: return "DECREASED"
             }
         case .unavailable:
             return "BASELINE"
@@ -753,6 +756,8 @@ struct WorkoutTrendsView: View {
                 return "\(scope.fullLabel(for: period.startDate)) has your highest time-weighted average cadence in this history."
             case .goalRate:
                 return "\(scope.fullLabel(for: period.startDate)) has your highest known-goal completion rate in this history."
+            case .elevationGain, .averageElevationGain, .highestElevation, .maximumElevationGain, .elevationGainPerMile, .outdoorDistance, .indoorDistance, .outdoorRuns, .indoorRuns:
+                return "\(scope.fullLabel(for: period.startDate)) has the highest recorded \(metric.rawValue.lowercased()) in this history. Missing elevation and unknown locations are excluded."
             }
         }
 

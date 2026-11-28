@@ -21,7 +21,8 @@ struct WatchWorkoutControlsView: View {
                 .accessibilityIdentifier("controlsTitle")
             WatchWorkoutStatusView(manager: manager, theme: theme)
             Spacer(minLength: 0)
-            WatchPrimaryWorkoutButton(manager: manager, theme: theme, isVisible: isVisible, action: primaryAction)
+            WatchPrimaryWorkoutButton(manager: manager, theme: theme, isVisible: isVisible,
+                                      action: primaryAction, stopAction: stopAction)
             Button(role: .destructive, action: stopAction) {
                 Label("Stop", systemImage: "stop.fill").frame(maxWidth: .infinity)
             }
@@ -50,8 +51,10 @@ struct WatchPrimaryWorkoutButton: View {
     let isVisible: Bool
     var compact = false
     let action: () -> Void
+    var stopAction: () -> Void = {}
 
     private var title: String { manager.running ? (manager.paused ? "Resume" : "Pause") : "Start" }
+    private var canHoldToStop: Bool { isVisible && manager.running && !manager.paused }
     private var foreground: Color {
         if manager.running && !manager.paused { return .black }
         return theme == .viking || theme == .spartan || theme == .cyborg ? .black : .white
@@ -70,10 +73,26 @@ struct WatchPrimaryWorkoutButton: View {
             .frame(height: compact ? 32 : 44)
             .foregroundStyle(foreground)
             .background((manager.running && !manager.paused ? Color.yellow : theme.tint).gradient, in: Capsule())
+            .contentShape(Capsule())
+            // Give a completed hold priority over the button's normal Pause tap.
+            .highPriorityGesture(
+                LongPressGesture(minimumDuration: 1)
+                    .onEnded { _ in
+                        guard canHoldToStop else { return }
+                        stopAction()
+                    },
+                including: canHoldToStop ? .all : .subviews
+            )
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("primaryWorkoutButton")
         .accessibilityLabel(title)
+        .accessibilityHint(canHoldToStop ? "Tap to pause. Hold for two seconds to stop." : "")
+        .accessibilityActions {
+            if canHoldToStop {
+                Button("Stop workout", action: stopAction)
+            }
+        }
     }
 }
 

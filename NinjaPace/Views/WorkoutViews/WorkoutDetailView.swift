@@ -5,6 +5,7 @@
 //  Created by Kevin Montemayor on 8/08/26.
 //
 
+import Charts
 import Foundation
 import SwiftUI
 
@@ -22,6 +23,7 @@ struct WorkoutDetailView: View {
                     heroCard
                     primaryStatsCard
                     performanceCard
+                    elevationCard
                     caloriesCard
                     speedCard
                     goalCard
@@ -112,6 +114,43 @@ struct WorkoutDetailView: View {
         .themedWorkoutCard(theme: themeStore.theme)
     }
 
+    private var elevationCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            sectionHeader("Elevation", systemImage: "mountain.2.fill")
+            infoRow(title: "Location", value: workout.workoutLocationTitle)
+                .accessibilityIdentifier("workoutDetailLocation")
+            metricGridRow(leftTitle: "Elevation Gain", leftValue: ElevationFormatting.display(workout.resolvedElevationGainMeters),
+                rightTitle: "Elevation Loss", rightValue: ElevationFormatting.display(workout.workoutLocation == .outdoor ? workout.elevationLossMeters : nil))
+            metricGridRow(leftTitle: "Start", leftValue: ElevationFormatting.display(workout.startElevationMeters),
+                rightTitle: "End", rightValue: ElevationFormatting.display(workout.endElevationMeters))
+            metricGridRow(leftTitle: "Lowest", leftValue: ElevationFormatting.display(workout.minimumElevationMeters),
+                rightTitle: "Highest", rightValue: ElevationFormatting.display(workout.maximumElevationMeters))
+            if workout.workoutLocation == .outdoor, workout.elevationProfile.count > 1 {
+                elevationChart
+            }
+        }
+        .themedWorkoutCard(theme: themeStore.theme)
+        .accessibilityIdentifier("workoutDetailElevationSection")
+    }
+
+    private var elevationChart: some View {
+        let points = workout.elevationProfile
+        let useDistance = (points.map(\.distanceMiles).max() ?? 0) - (points.map(\.distanceMiles).min() ?? 0) > 0.001
+        return Chart(Array(points.enumerated()), id: \.offset) { _, point in
+            LineMark(
+                x: .value(useDistance ? "Distance (mi)" : "Elapsed (min)", useDistance ? point.distanceMiles : Double(point.elapsedSeconds) / 60),
+                y: .value("Elevation (ft)", ElevationFormatting.feet(point.elevationMeters) ?? 0)
+            )
+            .foregroundStyle(themeStore.theme.tint)
+        }
+        .chartXAxisLabel(useDistance ? "Distance (mi)" : "Active time (min)")
+        .chartYAxisLabel("Elevation (ft)")
+        .frame(height: 180)
+        .accessibilityIdentifier("workoutDetailElevationChart")
+        .accessibilityLabel("Elevation profile")
+        .accessibilityValue("Lowest \(ElevationFormatting.display(workout.minimumElevationMeters)), highest \(ElevationFormatting.display(workout.maximumElevationMeters))")
+    }
+
     // MARK: - Calories Card
 
     private var caloriesCard: some View {
@@ -121,13 +160,7 @@ struct WorkoutDetailView: View {
                 leftTitle: "Active Calories", leftValue: formattedActiveCalories,
                 rightTitle: "Total Calories", rightValue: formattedTotalCalories)
 
-            if let elevation = workout.elevationGainFeet, elevation > 0 {
-                Divider()
-                metricGridRow(
-                    leftTitle: "Elevation Gain",
-                    leftValue: "\(Int(elevation.rounded())) ft", rightTitle: "Location",
-                    rightValue: formattedWorkoutLocation)
-            }
+
         }
         .themedWorkoutCard(theme: themeStore.theme)
     }
@@ -392,12 +425,7 @@ struct WorkoutDetailView: View {
         }
         .frame(maxWidth: .infinity)
     }
-    private var formattedWorkoutLocation: String {
-        guard let location = workout.workoutLocationRawValue, !location.isEmpty else {
-            return "—"
-        }
-        return location.capitalized
-    }
+    private var formattedWorkoutLocation: String { workout.workoutLocationTitle }
 
     private func infoRow(title: String, value: String) -> some View {
         HStack {

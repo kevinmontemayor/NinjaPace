@@ -25,6 +25,7 @@ struct TrainingHomeView: View {
 
     @State private var expandedSection: TrainingHomeSection?
     @State private var showTrainingSchedule = false
+    @State private var showWorkoutLocationChoice = false
     @State private var isIPhoneStreamURLRevealed = false
     @State private var isMacRelayRevealed = false
     @State private var lastRelayFailureMessage: String?
@@ -71,6 +72,7 @@ struct TrainingHomeView: View {
 
     private var watchConnectionText: String {
         if health.watchTelemetryActive { return "Watch: Streaming" }
+        if health.isWorkoutStarting { return "Watch: Getting ready" }
         if health.isWorkoutRunning { return "Watch: Waiting for telemetry" }
         if health.watchReachable { return "Watch: Ready to start workout" }
         return "Watch: App Not Opened"
@@ -360,6 +362,12 @@ struct TrainingHomeView: View {
                         value: "\(health.goalMiles.formatted(.number.precision(.fractionLength(2)))) mi",
                         identifier: "goalMetric"
                     )
+                    Divider()
+                    Text("ELEVATION").font(.caption.bold())
+                    telemetryRow(label: "Current Elevation", value: ElevationFormatting.display(health.currentElevationMeters), identifier: "liveCurrentElevation")
+                    telemetryRow(label: "Elevation Gain", value: ElevationFormatting.display(health.elevationGainMeters), identifier: "liveElevationGain")
+                    telemetryRow(label: "Elevation Loss", value: ElevationFormatting.display(health.elevationLossMeters), identifier: "liveElevationLoss")
+                    telemetryRow(label: "Highest", value: ElevationFormatting.display(health.elevation.maximumMeters), identifier: "liveMaximumElevation")
                 }
                 .font(.system(.body, design: .monospaced))
                 .padding(.vertical, 6)
@@ -431,18 +439,24 @@ struct TrainingHomeView: View {
     // MARK: - Controls
 
     private var workoutButton: some View {
-        let title = health.isWorkoutRunning
+        let title = (health.isWorkoutRunning || health.isWorkoutStarting)
             ? "Stop Workout"
             : "Start Workout"
 
         return Button(title) {
-            Task {
-                if health.isWorkoutRunning {
-                    await health.stopWorkout()
-                } else {
-                    await health.startWorkout()
-                }
+            if health.isWorkoutRunning || health.isWorkoutStarting {
+                Task { await health.stopWorkout() }
+            } else {
+                showWorkoutLocationChoice = true
             }
+        }
+        .accessibilityIdentifier("workoutControlButton")
+        .alert("Start a new workout", isPresented: $showWorkoutLocationChoice) {
+            Button("Indoor") { startWorkout(location: .indoor) }
+            Button("Outdoor") { startWorkout(location: .outdoor) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Choose your run location. Your Watch will count down from 3 before recording.")
         }
         .buttonStyle(
             TrainingControlButtonStyle(
@@ -450,6 +464,12 @@ struct TrainingHomeView: View {
                 foregroundColor: themeStore.theme.appPrimaryTextColor
             )
         )
+    }
+
+    private func startWorkout(location: WorkoutLocationMode) {
+        guard !health.isWorkoutRunning, !health.isWorkoutStarting else { return }
+        health.selectWorkoutLocation(location)
+        Task { await health.startWorkout() }
     }
 
     private var serverButton: some View {

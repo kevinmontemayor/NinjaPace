@@ -52,7 +52,7 @@ struct NinjaPaceApp: App {
             )
 
             let themeManager = ThemeStore()
-            let healthManager = HealthStreamManager()
+            let healthManager = HealthStreamManager(startWatchServices: !isUITesting)
             healthManager.themeKey = themeManager.theme.rawValue
             healthManager.workoutHistoryStore = historyStore
 
@@ -60,6 +60,13 @@ struct NinjaPaceApp: App {
             if let testState {
                 themeManager.theme = .ninja
                 healthManager.configureUITestState(testState)
+                if ProcessInfo.processInfo.environment["NINJAPACE_UI_TEST_OUTDOOR_HISTORY"] == "1" {
+                    for mode in [WorkoutLocationMode.outdoor, .indoor] {
+                        container.mainContext.insert(OutdoorWorkoutFixtures.record(mode: mode))
+                    }
+                    container.mainContext.insert(OutdoorWorkoutFixtures.record(mode: nil))
+                    try container.mainContext.save()
+                }
                 if ProcessInfo.processInfo.environment["NINJAPACE_SCREENSHOT_DATA"] == "1" {
                     if let themeName = ProcessInfo.processInfo.environment["NINJAPACE_SCREENSHOT_THEME"],
                        let captureTheme = AppTheme(rawValue: themeName) {
@@ -204,7 +211,11 @@ struct NinjaPaceUITestRoot: View {
     
     var body: some View {
         Group {
-            if screenshotScreen == "warriors" {
+            if let detail = ProcessInfo.processInfo.environment["NINJAPACE_UI_TEST_ELEVATION_DETAIL"] {
+                NavigationStack {
+                    WorkoutDetailView(workout: OutdoorWorkoutFixtures.record(mode: WorkoutLocationMode(rawValue: detail)))
+                }
+            } else if screenshotScreen == "warriors" {
                 NavigationStack { WarriorSelectionView() }
             } else if screenshotScreen == "hud" {
                 NavigationStack { HUDCustomizationView(configuration: $health.hudConfiguration) }
@@ -243,6 +254,9 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
 
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        if await GoalReminderManager.shared.shouldSuppressReminder(identifier: notification.request.identifier) {
+            return []
+        }
+        return [.banner, .list, .sound]
     }
 }

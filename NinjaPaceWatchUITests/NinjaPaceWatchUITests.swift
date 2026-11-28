@@ -13,6 +13,24 @@ final class NinjaPaceWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testOutdoorStartCountsDownBeforeRecording() {
+        let app = NinjaPaceWatchTestApp.configured(in: .ready)
+        app.launchEnvironment["NINJAPACE_UI_TEST_WORKOUT_LOCATION"] = "outdoor"
+        app.launch()
+        let workout = WorkoutPage(app: app)
+        workout.dismissIdleClock()
+        workout.primaryButton.tap()
+        let countdown = app.staticTexts["workoutStartCountdown"]
+        XCTAssertTrue(countdown.waitForExistence(timeout: 2))
+        XCTAssertEqual(app.staticTexts["countdownWorkoutLocation"].label, "Outdoor Run")
+        XCTAssertFalse(workout.primaryButton.exists)
+        XCTAssertTrue(workout.status.waitForLabel("LIVE", timeout: 6))
+        XCTAssertFalse(countdown.exists)
+        XCTAssertEqual(workout.primaryButton.label, "Pause")
+        XCTAssertEqual(app.buttons["workoutLocationBadge"].label, "OUTDOOR")
+    }
+
+    @MainActor
     func testReadyStateShowsDashboardAndDisabledStop() {
         let workout = launch(in: .ready)
 
@@ -88,6 +106,48 @@ final class NinjaPaceWatchUITests: XCTestCase {
         XCTAssertEqual(workout.primaryButton.label, "Resume")
         workout.showControls()
         XCTAssertTrue(workout.stopButton.isEnabled)
+    }
+
+    @MainActor
+    func testHoldPauseOnHomeRequestsStopAndRequiresConfirmation() {
+        let workout = launch(in: .live)
+        workout.primaryButton.press(forDuration: 2.3)
+        XCTAssertTrue(workout.app.staticTexts["Stop workout?"].waitForExistence(timeout: 3),
+                      workout.app.debugDescription)
+        XCTAssertFalse(workout.app.staticTexts["Pause workout?"].exists,
+                       "Releasing a completed hold must not trigger the Pause tap.")
+        let confirmation = WorkoutConfirmationPage(app: workout.app, action: .stop)
+        confirmation.cancel()
+        XCTAssertTrue(workout.status.waitForLabel("LIVE"))
+        XCTAssertEqual(workout.primaryButton.label, "Pause")
+
+        workout.primaryButton.press(forDuration: 2.3)
+        XCTAssertTrue(workout.app.staticTexts["Stop workout?"].waitForExistence(timeout: 3),
+                      workout.app.debugDescription)
+        confirmation.confirm()
+        XCTAssertTrue(workout.idleClock.waitForExistence(timeout: 5))
+        workout.dismissIdleClock()
+        XCTAssertTrue(workout.status.waitForLabel("READY"))
+    }
+
+    @MainActor
+    func testHoldPauseOnControlsRequestsStopAndShortPressStillPauses() {
+        let workout = launch(in: .live)
+        workout.showControls()
+        workout.primaryButton.press(forDuration: 2.3)
+        XCTAssertTrue(workout.app.staticTexts["Stop workout?"].waitForExistence(timeout: 3),
+                      workout.app.debugDescription)
+        WorkoutConfirmationPage(app: workout.app, action: .stop).cancel()
+        XCTAssertTrue(workout.status.waitForLabel("LIVE"))
+
+        // A press below the two-second threshold must remain a normal Pause action.
+        workout.primaryButton.press(forDuration: 0.5)
+        XCTAssertTrue(workout.app.staticTexts["Pause workout?"].waitForExistence(timeout: 3))
+        XCTAssertFalse(workout.app.staticTexts["Stop workout?"].exists)
+        WorkoutConfirmationPage(app: workout.app, action: .pause).confirm()
+        XCTAssertTrue(workout.status.waitForLabel("PAUSED"))
+        workout.resume()
+        XCTAssertTrue(workout.status.waitForLabel("LIVE"))
     }
 
     @MainActor

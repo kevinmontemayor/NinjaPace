@@ -166,7 +166,8 @@ struct WorkoutTrendEngine {
             cadenceWeightedSum: cadenceWeightedSum,
             cadenceWeight: cadenceWeight,
             knownGoalCount: knownGoalWorkouts.count,
-            completedGoalCount: knownGoalWorkouts.filter(\.wasGoalCompleted).count
+            completedGoalCount: knownGoalWorkouts.filter(\.wasGoalCompleted).count,
+            outdoor: OutdoorWorkoutTrends(workouts: workouts)
         )
     }
 

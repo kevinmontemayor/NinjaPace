@@ -8,7 +8,7 @@
 import Foundation
 
 enum WatchFocusMetric: String, CaseIterable, Identifiable {
-    case distance, pace, heartRate, calories, steps, elapsed
+    case distance, pace, heartRate, calories, steps, elapsed, elevationGain, currentElevation
 
     var id: String { rawValue }
     var dashboardPage: WatchDashboardPage {
@@ -19,6 +19,8 @@ enum WatchFocusMetric: String, CaseIterable, Identifiable {
         case .calories: return .calories
         case .steps: return .steps
         case .elapsed: return .elapsed
+        case .elevationGain: return .elevationGain
+        case .currentElevation: return .currentElevation
         }
     }
     var title: String {
@@ -29,6 +31,8 @@ enum WatchFocusMetric: String, CaseIterable, Identifiable {
         case .calories: return "Active Calories"
         case .steps: return "Steps"
         case .elapsed: return "Elapsed"
+        case .elevationGain: return "Elevation Gain"
+        case .currentElevation: return "Current Elevation"
         }
     }
     var systemImage: String {
@@ -39,6 +43,8 @@ enum WatchFocusMetric: String, CaseIterable, Identifiable {
         case .calories: return "flame.fill"
         case .steps: return "shoeprints.fill"
         case .elapsed: return "stopwatch"
+        case .elevationGain: return "mountain.2.fill"
+        case .currentElevation: return "altimeter"
         }
     }
     var unit: String {
@@ -49,6 +55,7 @@ enum WatchFocusMetric: String, CaseIterable, Identifiable {
         case .calories: return "KCAL"
         case .steps: return "STEPS"
         case .elapsed: return "HRS : MIN : SEC"
+        case .elevationGain, .currentElevation: return "FT"
         }
     }
     var accessibilityLabel: String { title }
@@ -63,6 +70,8 @@ enum WatchFocusMetric: String, CaseIterable, Identifiable {
         case .calories: return Int(manager.activeCalories.rounded()).formatted()
         case .steps: return manager.steps.formatted()
         case .elapsed: return manager.elapsedText
+        case .elevationGain: return ElevationFormatting.value(manager.elevationGainMeters)
+        case .currentElevation: return ElevationFormatting.value(manager.currentElevationMeters)
         }
     }
 }

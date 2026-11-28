@@ -63,6 +63,10 @@ final class StatsPushClient: StatsPushClientProtocol {
         var running: Bool
         var paused: Bool
         var hudConfiguration: HUDConfiguration?
+        var workoutLocation: String? = nil
+        var currentElevationMeters: Double? = nil
+        var elevationGainMeters: Double? = nil
+        var elevationLossMeters: Double? = nil
         /// Timestamp representing when this telemetry snapshot was created
         var sentAt: TimeInterval = Date().timeIntervalSince1970
     }

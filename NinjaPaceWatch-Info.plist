@@ -2,9 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Outdoor runs use your location to save a workout route in Apple Health and measure elevation.</string>
+    <key>NSMotionUsageDescription</key>
+    <string>NinjaPace uses the altimeter during workouts to measure elevation and climbing.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+        <string>location</string>
 	</array>
 	<key>WKBackgroundModes</key>
 	<array>

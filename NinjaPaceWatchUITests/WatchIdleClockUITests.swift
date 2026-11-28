@@ -85,7 +85,7 @@ final class WatchIdleClockUITests: XCTestCase {
         let workout = WorkoutPage(app: app)
         XCTAssertEqual(workout.primaryButton.label, "Start")
         workout.primaryButton.tap()
-        XCTAssertTrue(workout.status.waitForLabel("LIVE"))
+        XCTAssertTrue(workout.status.waitForLabel("LIVE", timeout: 6))
         XCTAssertFalse(idle(app).exists)
         _ = workout.requestStop().confirm()
         XCTAssertTrue(idle(app).waitForExistence(timeout: 5), "Idle clock should return after the workout completes.")

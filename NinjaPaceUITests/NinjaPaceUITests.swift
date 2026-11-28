@@ -13,6 +13,23 @@ final class NinjaPaceUITests: XCTestCase {
     }
 
     @MainActor
+    func testStartWorkoutAsksForLocationAndCancelKeepsReady() {
+        let today = launchTraining()
+        XCTAssertFalse(today.app.segmentedControls["workoutLocationSelector"].exists)
+        today.openServerControls()
+        let start = today.app.buttons["workoutControlButton"]
+        today.scrollTo(start)
+        start.tap()
+        XCTAssertTrue(today.app.buttons["Indoor"].waitForExistence(timeout: 3))
+        XCTAssertTrue(today.app.buttons["Outdoor"].exists)
+        today.app.buttons["Cancel"].tap()
+        XCTAssertEqual(start.label, "Start Workout")
+        start.tap()
+        today.app.buttons["Outdoor"].tap()
+        XCTAssertTrue(start.waitForLabel("Stop Workout", timeout: 5))
+    }
+
+    @MainActor
     func testWelcomeAllowsWarriorSelectionAndBeginsTraining() {
         let welcome = launchWelcome()
         XCTAssertTrue(welcome.warrior(.pirate).exists)

@@ -49,20 +49,7 @@ final class DashboardSettingsPage: WatchUITestPage {
         tapWhenHittable(picker, file: file, line: line)
         XCTAssertTrue(app.navigationBars["Featured Metric"].waitForExistence(timeout: 3), "Featured Metric picker did not open.", file: file, line: line)
         let choice = app.descendants(matching: .any)["featuredChoice." + key].firstMatch
-        for _ in 0..<10 {
-            if choice.exists && choice.isHittable {
-                break
-            }
-            XCUIDevice.shared.rotateDigitalCrown(delta: 0.15)
-        }
-        if !(choice.exists && choice.isHittable) {
-            for _ in 0..<10 {
-                XCUIDevice.shared.rotateDigitalCrown(delta: -0.15)
-                if choice.exists && choice.isHittable {
-                    break
-                }
-            }
-        }
+        scrollTo(choice, maxSwipes: 10, file: file, line: line)
         XCTAssertTrue(choice.exists, "Featured metric choice \(key) did not appear.", file: file, line: line)
         tapWhenHittable(choice, file: file, line: line)
         XCTAssertTrue(choice.waitUntilAbsent(), "Featured metric picker did not dismiss.", file: file, line: line)
@@ -90,15 +77,39 @@ final class DashboardSettingsPage: WatchUITestPage {
 
     override func scrollTo(_ element: XCUIElement, maxSwipes: Int = 6, file: StaticString = #filePath, line: UInt = #line) {
         if isFullyVisible(element) { return }
-        for _ in 0..<maxSwipes {
-            XCUIDevice.shared.rotateDigitalCrown(delta: 0.15)
-            if isFullyVisible(element) { return }
-        }
-        for _ in 0..<maxSwipes {
-            XCUIDevice.shared.rotateDigitalCrown(delta: -0.15)
-            if isFullyVisible(element) { return }
+        for towardBottom in [true, false] {
+            for _ in 0..<maxSwipes {
+                scrollSettings(towardBottom: towardBottom, target: element)
+                if isFullyVisible(element) { return }
+            }
         }
         XCTFail("Could not scroll control into view: \(element)", file: file, line: line)
+    }
+
+    private func scrollSettings(towardBottom: Bool, target: XCUIElement) {
+        let navigationBar = app.navigationBars.firstMatch
+        let top = (navigationBar.exists ? navigationBar.frame.maxY : app.frame.minY) + 8
+        let bottom = app.frame.maxY - 8
+        let availableHeight = bottom - top
+        var distance = availableHeight * 0.65 * (towardBottom ? 1 : -1)
+        if target.exists {
+            // Keep drags above the scroll gesture threshold, even when a row
+            // is only slightly clipped. Finish with an adjustment for the toolbar
+            // or screen edge, instead of scrolling straight past it.
+            let frame = target.frame
+            if frame.maxY > bottom {
+                distance = min(availableHeight * 0.65, max(32, frame.maxY - bottom + 4))
+            } else if frame.minY < top {
+                distance = -min(availableHeight * 0.65, max(32, top - frame.minY + 4))
+            }
+        }
+        // A touch drag addresses the visible Form/List directly after a picker
+        // dismisses; it does not depend on restored Digital Crown focus.
+        let startY = distance > 0 ? bottom : top
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: app.frame.width / 2, dy: startY - app.frame.minY))
+        let end = origin.withOffset(CGVector(dx: app.frame.width / 2, dy: startY - app.frame.minY - distance))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
     }
 
     private func toggleIsOn(_ toggle: XCUIElement) -> Bool {

@@ -17,6 +17,36 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
     @AppStorage("goalMiles") private var storedGoalMiles: Double = 3.11
     @AppStorage("warriorProgressionLevel") private var storedWarriorLevel: Int = 0
     @AppStorage("lastAppliedSettingsUpdatedAt") private var lastAppliedSettingsUpdatedAt: Double = 0
+    @Published private(set) var selectedWorkoutLocation: WorkoutLocationMode = .indoor
+    @Published private(set) var activeWorkoutLocation: WorkoutLocationMode?
+    @Published private(set) var elevation = ElevationSummary()
+    @Published private(set) var routeStatus: String?
+    @Published private(set) var startCountdown: Int?
+    @Published private(set) var pendingWorkoutLocation: WorkoutLocationMode?
+    private var startCountdownTask: Task<Void, Never>?
+    private var locationUpdatedAt: Double = 0
+    private var completedWorkoutLocation: WorkoutLocationMode?
+    private let elevationTracker = WatchElevationTracker()
+    private var routeRecorder: WatchWorkoutRouteRecorder?
+    var currentElevationMeters: Double? { elevation.currentMeters }
+    var elevationGainMeters: Double? { (activeWorkoutLocation ?? completedWorkoutLocation) == .outdoor ? elevation.gainMeters : nil }
+    var elevationLossMeters: Double? { (activeWorkoutLocation ?? completedWorkoutLocation) == .outdoor ? elevation.lossMeters : nil }
+    var canChangeWorkoutLocation: Bool { !running && !paused && session == nil && startCountdown == nil }
+
+    func selectWorkoutLocation(_ mode: WorkoutLocationMode) {
+        guard canChangeWorkoutLocation else { return }
+        applyLocationPreference(mode, updatedAt: Date().timeIntervalSince1970)
+        send()
+    }
+
+    private func applyLocationPreference(_ mode: WorkoutLocationMode, updatedAt: Double) {
+        guard updatedAt.isFinite, updatedAt >= locationUpdatedAt else { return }
+        selectedWorkoutLocation = mode
+        locationUpdatedAt = updatedAt
+        UserDefaults.standard.set(mode.rawValue, forKey: "workoutLocation")
+        UserDefaults.standard.set(updatedAt, forKey: "workoutLocationUpdatedAt")
+    }
+
     @Published var miles: Double = 0
     @Published var steps: Int = 0
     @Published var hr: Int = 0
@@ -59,6 +89,8 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
     override init() {
         super.init()
         warriorLevel = WarriorProgressionLevel(rawValue: storedWarriorLevel)
+        selectedWorkoutLocation = WorkoutLocationMode(rawValue: UserDefaults.standard.string(forKey: "workoutLocation") ?? "") ?? .indoor
+        locationUpdatedAt = UserDefaults.standard.double(forKey: "workoutLocationUpdatedAt")
     }
     
     var elapsedText: String {
@@ -123,12 +155,51 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
     // MARK: - UI actions
     func toggleStartPause() { if !running { start() } else { paused ? resume() : pause() } }
     
-    func start() {
-        guard session == nil else { return }
+    func start() { beginStartCountdown(location: selectedWorkoutLocation) }
+
+    private func beginStartCountdown(location: WorkoutLocationMode) {
+        guard canChangeWorkoutLocation else { return }
+        resetWorkoutStateForStart()
+        pendingWorkoutLocation = location
+        startCountdown = 3
+        send()
+        startCountdownTask = Task { @MainActor [weak self] in
+            for remaining in [3, 2, 1] {
+                guard !Task.isCancelled else { return }
+                self?.startCountdown = remaining
+                WKInterfaceDevice.current().play(.click)
+                do { try await Task.sleep(for: .seconds(1)) }
+                catch { return }
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.startCountdown = nil
+            self.pendingWorkoutLocation = nil
+            self.startCountdownTask = nil
+            WKInterfaceDevice.current().play(.start)
+#if DEBUG
+            if self.isUITestFixture {
+                self.startFixture(location: location)
+                return
+            }
+#endif
+            self.startRecording(location: location)
+        }
+    }
+
+    private func cancelStartCountdown() {
+        startCountdownTask?.cancel()
+        startCountdownTask = nil
+        startCountdown = nil
+        pendingWorkoutLocation = nil
+    }
+
+    private func startRecording(location: WorkoutLocationMode) {
+        guard session == nil, !running else { return }
         resetWorkoutStateForStart()
         let config = HKWorkoutConfiguration()
         config.activityType = .running
-        config.locationType = .indoor
+        activeWorkoutLocation = location
+        config.locationType = location.hkLocationType
         do {
             let healthStoreSession = try HKWorkoutSession(healthStore: store, configuration: config)
             let healthStoreBuilder = healthStoreSession.associatedWorkoutBuilder()
@@ -142,6 +213,19 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
             startElapsedTimer()
             let startDate = Date()
             workoutStartDate = startDate
+            elevationTracker.start(mode: location)
+            if location == .outdoor {
+                let recorder = WatchWorkoutRouteRecorder(store: store)
+                recorder.onAltitude = { [weak self] altitude, accuracy, date in
+                    self?.elevationTracker.acceptGPS(altitude: altitude, verticalAccuracy: accuracy, date: date)
+                }
+                recorder.onStatus = { [weak self, weak recorder] status in
+                    guard let self, self.routeRecorder === recorder else { return }
+                    self.routeStatus = status
+                }
+                routeRecorder = recorder
+                recorder.start(at: startDate)
+            }
             healthStoreSession.startActivity(with: startDate)
             startTelemetryLoopIfNeeded()
             let manager = self
@@ -162,6 +246,8 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
         guard running, !paused else { return }
         beginPauseTrackingIfNeeded()
         paused = true
+        elevationTracker.paused = true
+        routeRecorder?.paused = true
         lastSpeedMiles = nil
         lastSpeedSampleDate = nil
         session?.pause()
@@ -174,6 +260,8 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
         guard running, paused else { return }
         endPauseTrackingIfNeeded()
         paused = false
+        elevationTracker.paused = false
+        routeRecorder?.paused = false
         lastSpeedMiles = nil
         lastSpeedSampleDate = nil
         session?.resume()
@@ -183,8 +271,18 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
     }
     
     func stop() {
+        if startCountdown != nil {
+            cancelStartCountdown()
+            send()
+            return
+        }
         guard running else { return }
         lastDingMile = 0
+        elevationTracker.sampleProfile(elapsed: elapsedSeconds, miles: miles, force: true)
+        if !isUITestFixture { elevation = elevationTracker.summary }
+        elevationTracker.stop()
+        routeRecorder?.stop()
+        completedWorkoutLocation = activeWorkoutLocation
         stopElapsedTimer()
         let endDate = Date()
         endPauseTrackingIfNeeded(at: endDate)
@@ -202,25 +300,29 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
             clearWorkoutSessionState()
             return
         }
-        localBuilder.endCollection(withEnd: endDate) { [weak self] success, _ in
-            guard let manager = self else { return }
-            guard success else {
-                Task { @MainActor [manager] in
-                    manager.send()
-                    manager.clearWorkoutSessionState()
-                    manager.presentAlert(.workoutFinishFailed)
-                }
-                return
+        let finalElevation = elevation
+        let recorder = routeRecorder
+        Task { @MainActor in
+            var metadata: [String: Any] = [HKMetadataKeyIndoorWorkout: completedWorkoutLocation == .indoor]
+            if completedWorkoutLocation == .outdoor {
+                if let gain = finalElevation.gainMeters { metadata[HKMetadataKeyElevationAscended] = HKQuantity(unit: .meter(), doubleValue: gain) }
+                if let loss = finalElevation.lossMeters { metadata[HKMetadataKeyElevationDescended] = HKQuantity(unit: .meter(), doubleValue: loss) }
             }
-            localBuilder.finishWorkout { [weak manager] workout, error in
-                guard let manager else { return }
-                Task { @MainActor [manager] in
-                    guard manager.builder === localBuilder else { return }
-                    if error != nil { manager.presentAlert(.workoutFinishFailed) }
-                    // Preserve whatever final metrics HealthKit was able to produce.
-                    manager.finalizeWorkoutMetrics(builder: localBuilder, id: workout?.uuid ?? UUID(),
-                        startDate: workout?.startDate ?? startDate ?? endDate, endDate: workout?.endDate ?? endDate)
-                }
+            // Metadata is additive; failure must not discard the workout.
+            try? await localBuilder.addMetadata(metadata)
+            do {
+                try await localBuilder.endCollection(at: endDate)
+                let workout = try await localBuilder.finishWorkout()
+                guard self.builder === localBuilder else { return }
+                if workout == nil { presentAlert(.workoutFinishFailed) }
+                finalizeWorkoutMetrics(builder: localBuilder, id: workout?.uuid ?? UUID(),
+                    startDate: workout?.startDate ?? startDate ?? endDate, endDate: workout?.endDate ?? endDate)
+                if let workout, let recorder { await recorder.finish(with: workout) }
+            } catch {
+                guard self.builder === localBuilder else { return }
+                // Preserve the known final summary even if HealthKit cannot finish.
+                finalizeWorkoutMetrics(builder: localBuilder, id: UUID(), startDate: startDate ?? endDate, endDate: endDate)
+                presentAlert(.workoutFinishFailed)
             }
         }
     }
@@ -279,7 +381,13 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
             guard let self else { return }
             while !Task.isCancelled {
                 // Paused is still an active workout state the HUD must know about.
-                if self.running { self.send() }
+                if self.running {
+                    if !self.isUITestFixture {
+                        self.elevationTracker.sampleProfile(elapsed: self.elapsedSeconds, miles: self.miles)
+                        self.elevation = self.elevationTracker.summary
+                    }
+                    self.send()
+                }
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
             }
         }
@@ -291,6 +399,11 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
     }
     
     func applyPhoneSettings(_ settings: [String: Any]) {
+        if let raw = settings["selectedWorkoutLocation"] as? String,
+           let mode = WorkoutLocationMode(rawValue: raw),
+           let timestamp = Self.doubleValue(from: settings["workoutLocationUpdatedAt"]) {
+            applyLocationPreference(mode, updatedAt: timestamp)
+        }
         // Protect against settings arriving out of order across WC transports.
         if let updatedAt = Self.doubleValue(from: settings["settingsUpdatedAt"]) {
             guard updatedAt >= lastAppliedSettingsUpdatedAt else { return }
@@ -356,7 +469,11 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
         applyPhoneSettings(payload)
         guard let command = payload["cmd"] as? String else { return }
         switch command {
-        case "start": start()
+        case "start":
+            guard canChangeWorkoutLocation else { return }
+            let mode = (payload["workoutLocation"] as? String).flatMap(WorkoutLocationMode.init(rawValue:)) ?? selectedWorkoutLocation
+            applyLocationPreference(mode, updatedAt: Date().timeIntervalSince1970)
+            beginStartCountdown(location: mode)
         case "pause": pause()
         case "resume": resume()
         case "stop": stop()
@@ -368,6 +485,10 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
     // MARK: - Helpers
     private func resetWorkoutStateForStart() {
         completedWorkout = nil
+        completedWorkoutLocation = nil
+        activeWorkoutLocation = nil
+        elevation = ElevationSummary()
+        routeStatus = nil
         isMirroringStarting = false
         isMirroringActive = false
         lastDingMile = 0
@@ -388,6 +509,10 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
     }
     
     private func clearWorkoutSessionState() {
+        elevationTracker.stop()
+        routeRecorder?.stop()
+        routeRecorder = nil
+        activeWorkoutLocation = nil
         session = nil
         builder = nil
         workoutStartDate = nil
@@ -465,6 +590,7 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
             "peakHeartRate": peakHeartRate,
             "peakSpeedMPH": peakSpeedMPH,
             "running": running,
+            "starting": startCountdown != nil,
             "paused": paused,
             "pace": paceString,
             "elapsedSeconds": elapsedSeconds,
@@ -475,6 +601,15 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
             "finalized": completedWorkout != nil,
             "sentAt": Date().timeIntervalSince1970
         ]
+        payload.merge(elevation.telemetry) { _, new in new }
+        payload["selectedWorkoutLocation"] = selectedWorkoutLocation.rawValue
+        payload["workoutLocationUpdatedAt"] = locationUpdatedAt
+        if let mode = pendingWorkoutLocation ?? activeWorkoutLocation ?? completedWorkoutLocation { payload["workoutLocation"] = mode.rawValue }
+        if completedWorkout != nil {
+            payload["elevationProfile"] = elevation.profile.map {
+                ["elapsedSeconds": $0.elapsedSeconds, "distanceMiles": $0.distanceMiles, "elevationMeters": $0.elevationMeters] as [String: Any]
+            }
+        }
         if let start = completedWorkout?.start ?? workoutStartDate {
             payload["workoutStartedAt"] = start.timeIntervalSince1970
         }
@@ -525,6 +660,28 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
         presentAlert(.workoutStartFailed)
     }
     
+    private var isUITestFixture: Bool {
+#if DEBUG
+        ProcessInfo.processInfo.environment["NINJAPACE_UI_TEST_STATE"] != nil
+#else
+        false
+#endif
+    }
+
+#if DEBUG
+    func configureOutdoorFixture(mode: WorkoutLocationMode, running: Bool, payload: [String: Any] = [:]) {
+        selectedWorkoutLocation = mode
+        activeWorkoutLocation = running ? mode : nil
+        elevation = ElevationSummary(telemetry: payload, mode: mode)
+    }
+    func startFixture(location: WorkoutLocationMode? = nil) {
+        resetWorkoutStateForStart()
+        activeWorkoutLocation = location ?? selectedWorkoutLocation
+        running = true
+        paused = false
+    }
+#endif
+
     private func presentAlert(_ alert: WatchWorkoutAlert) {
         guard userAlert == nil else { return }
         userAlert = alert
@@ -553,6 +710,8 @@ extension WatchWorkoutManager: HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDel
                 self.endPauseTrackingIfNeeded(at: date)
                 self.running = true
                 self.paused = false
+                self.elevationTracker.paused = false
+                self.routeRecorder?.paused = false
                 self.startElapsedTimer()
                 self.startTelemetryLoopIfNeeded()
                 self.startWorkoutMirroringIfNeeded()
@@ -562,10 +721,14 @@ extension WatchWorkoutManager: HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDel
                 self.beginPauseTrackingIfNeeded(at: date)
                 self.running = true
                 self.paused = true
+                self.elevationTracker.paused = true
+                self.routeRecorder?.paused = true
                 self.stopElapsedTimer()
                 self.startTelemetryLoopIfNeeded()
                 self.send()
             case .ended:
+                self.elevationTracker.stop()
+                self.routeRecorder?.stop()
                 self.endPauseTrackingIfNeeded(at: date)
                 self.running = false
                 self.paused = false

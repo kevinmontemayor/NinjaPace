@@ -17,6 +17,7 @@ struct ContentView: View {
     @State private var selectedPage: WatchDashboardPage = .home
     @State private var dashboardSelection: WatchDashboardPage = .home
     @State private var showsSettings = false
+    @State private var locationSettingsOnly = false
     @State private var idleClockDismissed = false
     @State private var idleActivityGeneration = 0
     @State private var dashboardIsInteracting = false
@@ -25,7 +26,7 @@ struct ContentView: View {
     private var preferences = WatchDashboardPreferences()
     static let idleClockTimeout: TimeInterval = 60
     
-    private enum ConfirmAction: Identifiable {
+    private enum ConfirmAction: Identifiable, Equatable {
         case pause
         case stop
 
@@ -84,7 +85,7 @@ struct ContentView: View {
         ZStack {
             // The native vertical page indicator is drawn outside TabView's opacity.
             // Keep its selection in ContentView, but unmount its chrome during idle.
-            if !shouldShowIdleClock {
+            if !shouldShowIdleClock && manager.startCountdown == nil {
                 TabView(selection: $dashboardSelection) {
                     if canOfferIdleClock && idleNavigationPageEnabled {
                         WatchIdleWarriorClockView(
@@ -115,6 +116,23 @@ struct ContentView: View {
                 .onAppear {
                     armIdleNavigationPage()
                 }
+            }
+
+            if let remaining = manager.startCountdown {
+                VStack(spacing: 8) {
+                    Text("GET READY")
+                        .font(.headline)
+                    Text("\(remaining)")
+                        .font(.system(size: 72, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .accessibilityIdentifier("workoutStartCountdown")
+                    Text("\(manager.pendingWorkoutLocation?.title ?? manager.selectedWorkoutLocation.title) Run")
+                        .font(.subheadline)
+                        .accessibilityIdentifier("countdownWorkoutLocation")
+                }
+                .foregroundStyle(theme.tint)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(WatchDashboardBackground(theme: theme))
             }
 
             if shouldShowIdleClock {
@@ -148,9 +166,17 @@ struct ContentView: View {
                 }
             }
         ) {
-            WatchDashboardSettingsView(manager: manager,
-                onActivity: recordDashboardActivity,
-                onInteractionChanged: { settingsIsInteracting = $0 })
+            if locationSettingsOnly {
+                NavigationStack {
+                    WatchWorkoutLocationPicker(manager: manager, onActivity: recordDashboardActivity)
+                        .modifier(WatchIdleActivityTracking(onActivity: recordDashboardActivity,
+                            onInteractionChanged: { settingsIsInteracting = $0 }, tracksTouches: false))
+                }
+            } else {
+                WatchDashboardSettingsView(manager: manager,
+                    onActivity: recordDashboardActivity,
+                    onInteractionChanged: { settingsIsInteracting = $0 })
+            }
         }
         .onChange(of: dashboardSelection) { _, page in
             recordDashboardActivity()
@@ -164,6 +190,16 @@ struct ContentView: View {
                 return
             }
             selectedPage = page
+        }
+        .onChange(of: manager.startCountdown) { _, countdown in
+            if countdown != nil {
+                showsSettings = false
+                confirmAction = nil
+                idleNavigationPageEnabled = false
+                idleClockDismissed = true
+                selectedPage = .home
+                dashboardSelection = .home
+            }
         }
         .onChange(of: manager.running) { wasRunning, running in
             // Do not reinsert a previously armed preview while Stop is routing Home.
@@ -198,6 +234,11 @@ struct ContentView: View {
                 to: newProgress
             )
         }
+        .onChange(of: confirmAction) { _, action in
+            if action != nil {
+                WKInterfaceDevice.current().play(.notification)
+            }
+        }
         .alert(item: $confirmAction) { action in
             Alert(
                 title: Text(action.title),
@@ -218,11 +259,11 @@ struct ContentView: View {
     }
 
     private var canOfferIdleClock: Bool {
-        preferences.showCurrentTime && !manager.running && !showsSettings
+        preferences.showCurrentTime && !manager.running && manager.startCountdown == nil && !showsSettings
     }
 
     private var idleCountdownToken: Int? {
-        preferences.showCurrentTime && !manager.running && !shouldShowIdleClock
+        preferences.showCurrentTime && !manager.running && manager.startCountdown == nil && !shouldShowIdleClock
             && scenePhase == .active && !dashboardIsInteracting && !settingsIsInteracting
             ? idleActivityGeneration : nil
     }
@@ -259,7 +300,9 @@ struct ContentView: View {
             WatchWarriorHomeView(manager: manager, theme: theme,
                 featuredMetric: preferences.featuredMetric,
                 isVisible: dashboardSelection == .home && !shouldShowIdleClock && !showsSettings, primaryAction: primaryAction,
-                showSettings: { showsSettings = true })
+                showSettings: { locationSettingsOnly = false; showsSettings = true },
+                showWorkoutLocation: { locationSettingsOnly = true; showsSettings = true },
+                stopAction: { confirmAction = .stop })
                 .accessibilityAction(named: "Show warrior clock") {
                     if canOfferIdleClock { idleClockDismissed = false }
                 }
@@ -281,14 +324,6 @@ struct ContentView: View {
         } else if manager.paused {
             manager.resume()
         } else {
-#if DEBUG
-            if isUITesting {
-                // Exercise idle/workout presentation transitions without starting HealthKit.
-                manager.running = true
-                manager.paused = false
-                return
-            }
-#endif
             manager.start()
         }
     }
@@ -330,6 +365,21 @@ struct ContentView: View {
         }
 
         let environment = ProcessInfo.processInfo.environment
+        defer {
+            let mode = WorkoutLocationMode(rawValue: environment["NINJAPACE_UI_TEST_WORKOUT_LOCATION"] ?? "") ?? manager.selectedWorkoutLocation
+            var payload: [String: Any] = [:]
+            for (env, key) in [
+                ("CURRENT_ELEVATION", "currentElevationMeters"), ("ELEVATION_GAIN", "elevationGainMeters"),
+                ("ELEVATION_LOSS", "elevationLossMeters"), ("MIN_ELEVATION", "minimumElevationMeters"),
+                ("MAX_ELEVATION", "maximumElevationMeters")
+            ] {
+                if let raw = environment["NINJAPACE_UI_TEST_" + env + "_METERS"], let value = Double(raw), value.isFinite { payload[key] = value }
+            }
+            manager.configureOutdoorFixture(mode: mode, running: manager.running, payload: payload)
+            if let metrics = environment["NINJAPACE_UI_TEST_METRICS"] {
+                UserDefaults.standard.set(metrics, forKey: "watchDashboard.metrics")
+            }
+        }
         if environment["NINJAPACE_UI_TEST_RESET_DASHBOARD"] != "0" {
             for key in ["showCurrentTime", "idleClockStyle", "featuredMetric", "showOverview", "metrics"] {
                 UserDefaults.standard.removeObject(forKey: "watchDashboard." + key)

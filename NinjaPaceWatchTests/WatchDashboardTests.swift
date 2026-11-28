@@ -45,7 +45,7 @@ final class WatchDashboardTests: XCTestCase {
     func testUnknownAndDuplicatePreferencesDoNotCreateInvalidPages() {
         XCTAssertEqual(WatchDashboardPreferences.decodeMetrics("elapsed,unknown,pace,pace"), [.pace, .elapsed])
         XCTAssertTrue(WatchDashboardPreferences.decodeMetrics("").isEmpty)
-        XCTAssertEqual(Set(WatchFocusMetric.allCases.map(\.dashboardPage)).count, 6)
+        XCTAssertEqual(Set(WatchFocusMetric.allCases.map(\.dashboardPage)).count, 8)
     }
 
     func testMetricFormattingUsesManagerValues() {

@@ -51,6 +51,18 @@ struct WatchFocusMetricView: View {
             Text("AVERAGE PACE").font(.caption2).foregroundStyle(theme.secondaryTextColor)
         case .steps:
             Text("EVERY STEP COUNTS").font(.caption2).foregroundStyle(theme.secondaryTextColor)
+        case .elevationGain:
+            Text("DESCENT  " + ElevationFormatting.display(manager.elevationLossMeters))
+                .font(.caption2).foregroundStyle(theme.secondaryTextColor)
+                .accessibilityIdentifier("elevationLossMetric")
+        case .currentElevation:
+            HStack {
+                Text("LOW " + ElevationFormatting.display(manager.elevation.minimumMeters))
+                    .accessibilityIdentifier("minimumElevationMetric")
+                Spacer(minLength: 4)
+                Text("HIGH " + ElevationFormatting.display(manager.elevation.maximumMeters))
+                    .accessibilityIdentifier("maximumElevationMetric")
+            }.font(.caption2).minimumScaleFactor(0.7).foregroundStyle(theme.secondaryTextColor)
         case .elapsed:
             Text("ACTIVE WORKOUT").font(.caption2).foregroundStyle(theme.secondaryTextColor)
         }

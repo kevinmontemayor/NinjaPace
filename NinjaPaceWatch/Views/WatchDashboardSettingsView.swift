@@ -76,6 +76,24 @@ struct WatchDashboardSettingsView: View {
                     .modifier(WatchSettingsRowStyle(theme: theme))
                     .accessibilityIdentifier("featuredMetricPicker")
                 }
+                Section("Workout") {
+                    NavigationLink {
+                        WatchWorkoutLocationPicker(manager: manager, onActivity: onActivity)
+                            .modifier(activityTracking)
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text("Run Location")
+                            Text(manager.running ? manager.activeWorkoutLocation?.title ?? "Unknown" : manager.selectedWorkoutLocation.title)
+                                .font(.caption2).foregroundStyle(theme.secondaryTextColor)
+                        }
+                    }
+                    .disabled(!manager.canChangeWorkoutLocation)
+                    .modifier(WatchSettingsRowStyle(theme: theme))
+                    .accessibilityIdentifier("workoutLocationPicker")
+                    if let status = manager.routeStatus, manager.running {
+                        Text(status).font(.footnote).foregroundStyle(theme.secondaryTextColor)
+                    }
+                }
                 Section("Expanded Pages") {
                     ForEach(WatchFocusMetric.allCases) { metric in
                         Toggle(metric.title, isOn: preferences.enabledBinding(for: metric))
